@@ -8,7 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -47,8 +49,15 @@ fun NightfallHome() {
     val pm = context.packageManager
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
     var query by remember { mutableStateOf("") }
+    var activeLetter by remember { mutableStateOf("") }
+    var favouritesOnly by remember { mutableStateOf(false) }
     var favourites by remember {
         mutableStateOf(context.getSharedPreferences("nightfall", 0).getStringSet("favourites", emptySet())?.toSet() ?: emptySet())
+    }
+
+    fun saveFavourites(updated: Set<String>) {
+        favourites = updated
+        context.getSharedPreferences("nightfall", 0).edit().putStringSet("favourites", updated).apply()
     }
 
     LaunchedEffect(Unit) {
@@ -60,9 +69,17 @@ fun NightfallHome() {
             }.sortedBy { it.label.lowercase(Locale.getDefault()) }
     }
 
-    val visible = apps.filter { it.label.contains(query, true) }
-    val pinned = visible.filter { it.packageName in favourites }
-    val rest = visible.filterNot { it.packageName in favourites }
+    val searched = apps.filter { it.label.contains(query, true) }
+    val pinned = searched.filter { it.packageName in favourites }
+    val rest = searched.filterNot { it.packageName in favourites }
+        .filter { app ->
+            activeLetter.isBlank() ||
+                (activeLetter == "#" && app.label.firstOrNull()?.isDigit() == true) ||
+                (activeLetter != "#" && app.label.startsWith(activeLetter, true))
+        }
+    val shownPinned = if (favouritesOnly) pinned else pinned.filter { query.isNotBlank() }
+    val shownRest = if (favouritesOnly) emptyList() else rest
+
     var time by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -75,7 +92,7 @@ fun NightfallHome() {
         background = Ink, surface = Panel, primary = Accent, onBackground = MainText,
         onSurface = MainText, onPrimary = Ink
     )) {
-        Column(Modifier.fillMaxSize().background(Ink).padding(horizontal = 24.dp)) {
+        Column(Modifier.fillMaxSize().background(Ink).padding(start = 22.dp, end = 12.dp)) {
             Spacer(Modifier.height(38.dp))
             Text("NIGHTFALL", color = Muted, fontSize = 11.sp, letterSpacing = 4.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
@@ -84,7 +101,7 @@ fun NightfallHome() {
             Spacer(Modifier.height(26.dp))
 
             OutlinedTextField(
-                value = query, onValueChange = { query = it },
+                value = query, onValueChange = { query = it; activeLetter = "" },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("Find an app", color = Muted) },
                 leadingIcon = { Icon(Icons.Default.Search, null, tint = Muted) },
@@ -96,35 +113,84 @@ fun NightfallHome() {
                     cursorColor = Accent, focusedTextColor = MainText, unfocusedTextColor = MainText
                 )
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(14.dp))
 
-            if (pinned.isNotEmpty() && query.isBlank()) {
-                Text("FAVOURITES", color = Accent, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                pinned.forEach { app ->
-                    AppRow(app, true, {
-                        favourites = favourites - app.packageName
-                        context.getSharedPreferences("nightfall", 0).edit().putStringSet("favourites", favourites).apply()
-                    }, { launch(context, app.packageName) })
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    if (pinned.isNotEmpty() && !favouritesOnly && query.isBlank()) {
+                        Text("FAVOURITES", color = Accent, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        pinned.forEach { app ->
+                            AppRow(app, true, { saveFavourites(favourites - app.packageName) }) { launch(context, app.packageName) }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    } else if (favouritesOnly) {
+                        Text("YOUR FAVOURITES", color = Accent, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            when {
+                                favouritesOnly -> "FAVOURITES"
+                                activeLetter.isNotBlank() -> "APPS · $activeLetter"
+                                query.isNotBlank() -> "RESULTS"
+                                else -> "ALL APPS"
+                            },
+                            color = Muted, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text("${if (favouritesOnly) pinned.size else shownRest.size}", color = Muted, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    LazyColumn(contentPadding = PaddingValues(bottom = 30.dp)) {
+                        if (favouritesOnly || query.isNotBlank()) {
+                            items(shownPinned, key = { it.packageName }) { app ->
+                                AppRow(app, true, { saveFavourites(favourites - app.packageName) }) { launch(context, app.packageName) }
+                            }
+                        }
+                        items(shownRest, key = { it.packageName }) { app ->
+                            AppRow(app, false, { saveFavourites(favourites + app.packageName) }) { launch(context, app.packageName) }
+                        }
+                    }
                 }
-                Spacer(Modifier.height(14.dp))
-            }
 
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(if (query.isBlank()) "APPS" else "RESULTS", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                Text("${visible.size}", color = Muted, fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(6.dp))
-            LazyColumn(contentPadding = PaddingValues(bottom = 30.dp)) {
-                items(rest, key = { it.packageName }) { app ->
-                    AppRow(app, app.packageName in favourites, {
-                        favourites = favourites + app.packageName
-                        context.getSharedPreferences("nightfall", 0).edit().putStringSet("favourites", favourites).apply()
-                    }, { launch(context, app.packageName) })
+                Spacer(Modifier.width(8.dp))
+                Column(
+                    modifier = Modifier.width(22.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    AlphabetItem("★", favouritesOnly, Accent) {
+                        favouritesOnly = !favouritesOnly
+                        activeLetter = ""
+                        query = ""
+                    }
+                    AlphabetItem("#", activeLetter == "#", Accent) {
+                        favouritesOnly = false
+                        activeLetter = "#"
+                    }
+                    ('A'..'Z').forEach { letter ->
+                        AlphabetItem(letter.toString(), activeLetter == letter.toString(), MainText) {
+                            favouritesOnly = false
+                            activeLetter = letter.toString()
+                            query = ""
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AlphabetItem(label: String, selected: Boolean, tint: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.width(22.dp).height(20.dp)
+            .background(if (selected) Accent.copy(alpha = 0.22f) else Color.Transparent, RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = if (selected) Accent else tint, fontSize = if (label == "★") 15.sp else 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -138,7 +204,7 @@ fun AppRow(app: AppEntry, favourite: Boolean, onStar: () -> Unit, onLaunch: () -
         Spacer(Modifier.width(16.dp))
         Text(app.label, color = MainText, fontSize = 16.sp, modifier = Modifier.weight(1f))
         IconButton(onClick = onStar) {
-            Icon(if (favourite) Icons.Filled.Star else Icons.Outlined.StarBorder, contentDescription = "Toggle favourite", tint = if (favourite) Accent else Muted)
+            Icon(if (favourite) Icons.Filled.Star else Icons.Outlined.StarBorder, contentDescription = if (favourite) "Remove from favourites" else "Add to favourites", tint = if (favourite) Accent else Muted)
         }
     }
 }
