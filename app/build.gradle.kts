@@ -6,6 +6,13 @@ plugins {
 android {
     namespace = "uk.lazycodez.nightfall"
     compileSdk = 36
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
     defaultConfig {
         applicationId = "uk.lazycodez.nightfall"
         minSdk = 26
