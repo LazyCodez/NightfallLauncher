@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,7 +21,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.consume
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,6 +52,7 @@ class MainActivity : ComponentActivity() {
 fun NightfallHome() {
     val context = LocalContext.current
     val pm = context.packageManager
+    val haptics = LocalHapticFeedback.current
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
     var query by remember { mutableStateOf("") }
     var activeLetter by remember { mutableStateOf("") }
@@ -58,6 +64,18 @@ fun NightfallHome() {
     fun saveFavourites(updated: Set<String>) {
         favourites = updated
         context.getSharedPreferences("nightfall", 0).edit().putStringSet("favourites", updated).apply()
+    }
+
+    fun selectSidebarIndex(index: Int) {
+        when (index.coerceIn(0, 27)) {
+            0 -> { favouritesOnly = true; activeLetter = ""; query = "" }
+            1 -> { favouritesOnly = false; activeLetter = "#"; query = "" }
+            else -> {
+                favouritesOnly = false
+                activeLetter = ('A' + index - 2).toString()
+                query = ""
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -92,7 +110,7 @@ fun NightfallHome() {
         background = Ink, surface = Panel, primary = Accent, onBackground = MainText,
         onSurface = MainText, onPrimary = Ink
     )) {
-        Column(Modifier.fillMaxSize().background(Ink).padding(start = 22.dp, end = 12.dp)) {
+        Column(Modifier.fillMaxSize().background(Ink).padding(start = 22.dp, end = 8.dp)) {
             Spacer(Modifier.height(38.dp))
             Text("NIGHTFALL", color = Muted, fontSize = 11.sp, letterSpacing = 4.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
@@ -101,7 +119,7 @@ fun NightfallHome() {
             Spacer(Modifier.height(26.dp))
 
             OutlinedTextField(
-                value = query, onValueChange = { query = it; activeLetter = "" },
+                value = query, onValueChange = { query = it; activeLetter = ""; favouritesOnly = false },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("Find an app", color = Muted) },
                 leadingIcon = { Icon(Icons.Default.Search, null, tint = Muted) },
@@ -155,25 +173,46 @@ fun NightfallHome() {
                     }
                 }
 
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(4.dp))
+                var sidebarHeight by remember { mutableFloatStateOf(1f) }
+                var lastDragIndex by remember { mutableIntStateOf(-1) }
                 Column(
-                    modifier = Modifier.width(22.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .width(30.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .pointerInput(sidebarHeight) {
+                            detectDragGestures(
+                                onDragStart = { offset ->
+                                    val index = ((offset.y / sidebarHeight) * 28f).toInt().coerceIn(0, 27)
+                                    lastDragIndex = index
+                                    selectSidebarIndex(index)
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    val index = ((change.position.y / sidebarHeight) * 28f).toInt().coerceIn(0, 27)
+                                    if (index != lastDragIndex) {
+                                        lastDragIndex = index
+                                        selectSidebarIndex(index)
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                },
+                                onDragEnd = { lastDragIndex = -1 },
+                                onDragCancel = { lastDragIndex = -1 }
+                            )
+                        },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    AlphabetItem("★", favouritesOnly, Accent) {
-                        favouritesOnly = !favouritesOnly
-                        activeLetter = ""
-                        query = ""
-                    }
-                    AlphabetItem("#", activeLetter == "#", Accent) {
-                        favouritesOnly = false
-                        activeLetter = "#"
-                    }
-                    ('A'..'Z').forEach { letter ->
-                        AlphabetItem(letter.toString(), activeLetter == letter.toString(), MainText) {
-                            favouritesOnly = false
-                            activeLetter = letter.toString()
-                            query = ""
+                    Box(Modifier.fillMaxWidth().onSizeChanged { sidebarHeight = it.height.toFloat().coerceAtLeast(1f) }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            AlphabetItem("★", favouritesOnly, Accent) { selectSidebarIndex(0) }
+                            AlphabetItem("#", activeLetter == "#", Accent) { selectSidebarIndex(1) }
+                            ('A'..'Z').forEach { letter ->
+                                AlphabetItem(letter.toString(), activeLetter == letter.toString(), MainText) {
+                                    selectSidebarIndex(letter - 'A' + 2)
+                                }
+                            }
                         }
                     }
                 }
@@ -185,8 +224,8 @@ fun NightfallHome() {
 @Composable
 private fun AlphabetItem(label: String, selected: Boolean, tint: Color, onClick: () -> Unit) {
     Box(
-        modifier = Modifier.width(22.dp).height(20.dp)
-            .background(if (selected) Accent.copy(alpha = 0.22f) else Color.Transparent, RoundedCornerShape(6.dp))
+        modifier = Modifier.width(26.dp).height(20.dp)
+            .background(if (selected) Accent.copy(alpha = 0.24f) else Color.Transparent, RoundedCornerShape(6.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
